@@ -1,0 +1,21 @@
+[project]
+name = "sopanza"
+version = "0.1.0"
+description = "Two-tier coding agent: Claude plans, a small local model labors, deterministic tools verify."
+requires-python = ">=3.11"
+# Core needs nothing third-party (the --claude-cli backend shells out to `claude`,
+# the local model is reached over HTTP via stdlib urllib).
+dependencies = []
+
+# Opt-in groups (PEP 735). NOT installed by default - pull them in only when needed:
+[dependency-groups]
+# --api Claude backend (ANTHROPIC_API_KEY):  uv run --group api main.py ...
+api = ["anthropic>=0.40"]
+# deterministic tools for the PYTHON adapter:  uv sync --group py-tools
+# (TypeScript tooling lives in your target project's node_modules - see README.)
+py-tools = ["ruff>=0.6", "pyright>=1.1", "pytest>=8.0", "import-linter>=2.0"]
+# MCP server (Claude-Code-as-orchestrator topology):  uv run --group mcp mcp_server.py
+mcp = ["mcp>=1.2"]
+
+[tool.uv]
+package = false
