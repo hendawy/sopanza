@@ -16,6 +16,7 @@ Register it (from your project root):
 IMPORTANT: an MCP stdio server must keep stdout clean for the protocol, so this
 process never prints; orchestrator logging is disabled (verbose=False).
 """
+
 from __future__ import annotations
 
 import os
@@ -49,8 +50,12 @@ def _safe_path(relative: str) -> str | None:
 def _cfg() -> Config:
     # claude_backend="cli" avoids needing an API key at construction; we never
     # call a Claude tier from here anyway (Claude Code is the orchestrator).
-    return Config(repo_root=REPO_ROOT, local_model=LOCAL_MODEL,
-                  claude_backend="cli", verbose=False)
+    return Config(
+        repo_root=REPO_ROOT,
+        local_model=LOCAL_MODEL,
+        claude_backend="cli",
+        verbose=False,
+    )
 
 
 def _test_path_for(target_path: str, language: str) -> str:
@@ -58,9 +63,14 @@ def _test_path_for(target_path: str, language: str) -> str:
 
 
 @mcp.tool()
-def implement_locally(spec: str, target_file: str, test_code: str,
-                      language: str = "ts", skeleton: str = "",
-                      max_rounds: int = 6) -> str:
+def implement_locally(
+    spec: str,
+    target_file: str,
+    test_code: str,
+    language: str = "ts",
+    skeleton: str = "",
+    max_rounds: int = 6,
+) -> str:
     """Delegate implementation grunt-work to a FREE local model.
 
     You (Claude) provide the spec and the test file you wrote. The tool:
@@ -100,8 +110,10 @@ def implement_locally(spec: str, target_file: str, test_code: str,
     committed = False
     if cfg.use_git and git.is_repo(REPO_ROOT):
         committed, _ = git.commit_paths(
-            REPO_ROOT, [test_path, target_path],
-            f"test: scaffold for {spec[:60]} [sopanza]")
+            REPO_ROOT,
+            [test_path, target_path],
+            f"test: scaffold for {spec[:60]} [sopanza]",
+        )
     test_hash = git.file_hash(test_path)
 
     orch.gather_context(spec)
@@ -113,8 +125,12 @@ def implement_locally(spec: str, target_file: str, test_code: str,
     feedback = "(first attempt - implement from the spec and the provided tests; do NOT change the tests)"
     passed = False
     for i in range(max(1, min(max_rounds, 12))):
-        reply = orch.local.generate(laborer_system, sk.laborer_user(
-            spec, mod_label, adapter.code_fence, code, feedback, conv, exem))
+        reply = orch.local.generate(
+            laborer_system,
+            sk.laborer_user(
+                spec, mod_label, adapter.code_fence, code, feedback, conv, exem
+            ),
+        )
         code = extract_code(reply)[: cfg.max_code_chars]
         passed, feedback, code = orch.check(code, target_path, test_path)
         if passed:
@@ -126,19 +142,28 @@ def implement_locally(spec: str, target_file: str, test_code: str,
             open(test_path, "w", encoding="utf-8").write(test_code)
 
     rel_test = os.path.relpath(test_path, REPO_ROOT)
-    git_note = (f"\nRed baseline committed (tests+skeleton). Implementation is "
-                f"UNCOMMITTED - review `git diff`, or `git checkout -- {target_file}` to revert."
-                if committed else "")
+    git_note = (
+        f"\nRed baseline committed (tests+skeleton). Implementation is "
+        f"UNCOMMITTED - review `git diff`, or `git checkout -- {target_file}` to revert."
+        if committed
+        else ""
+    )
     if passed:
-        return (f"PASS after {i + 1} local round(s). Wrote {target_file} in place "
-                f"(tests: {rel_test}).{git_note}\n\n```{adapter.code_fence}\n{code}\n```")
-    return (f"FAIL after {max_rounds} round(s); best attempt left in {target_file} "
-            f"(uncommitted). Latest feedback:\n{feedback}{git_note}\n\n"
-            f"Decide: adjust the tests, sharpen the spec, or implement it yourself.")
+        return (
+            f"PASS after {i + 1} local round(s). Wrote {target_file} in place "
+            f"(tests: {rel_test}).{git_note}\n\n```{adapter.code_fence}\n{code}\n```"
+        )
+    return (
+        f"FAIL after {max_rounds} round(s); best attempt left in {target_file} "
+        f"(uncommitted). Latest feedback:\n{feedback}{git_note}\n\n"
+        f"Decide: adjust the tests, sharpen the spec, or implement it yourself."
+    )
 
 
 @mcp.tool()
-def run_quality_gate(target_file: str, test_file: str = "", language: str = "ts") -> str:
+def run_quality_gate(
+    target_file: str, test_file: str = "", language: str = "ts"
+) -> str:
     """Run the deterministic gate on an existing file and return a compact report.
 
     Cheaper and more consistent than reading raw tsc/eslint/vitest output. Use it

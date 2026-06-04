@@ -4,6 +4,7 @@ Real implementation talks to Ollama's HTTP API. The mock simulates a small
 model that improves across rounds once it's shown deterministic feedback - so
 you can exercise the whole loop with no network, no GPU, and no API key.
 """
+
 from __future__ import annotations
 
 import json

@@ -13,6 +13,7 @@ Every knob shifts work *down* the cost ladder:  tools < local model < Claude.
 The feature flags exist for ABLATION: turn a component off, rerun, and the
 change in the ledger is that component's measured contribution.
 """
+
 from dataclasses import dataclass, field
 
 
@@ -21,7 +22,7 @@ class Config:
     # --- models ----------------------------------------------------------
     local_model: str = "qwen2.5-coder:3b-instruct-q4_K_M"
     ollama_url: str = "http://localhost:11434"
-    claude_backend: str = "api"   # "api" (SDK + key) or "cli" (claude -p)
+    claude_backend: str = "api"  # "api" (SDK + key) or "cli" (claude -p)
 
     # Per-role Claude tiers. Opus plans (architecture), Sonnet scaffolds (tests +
     # skeleton) and rescues. Full ids work for both backends; for --claude-cli you
@@ -29,9 +30,10 @@ class Config:
     plan_model: str = "claude-opus-4-8"
     scaffold_model: str = "claude-sonnet-4-6"
     rescue_model: str = "claude-sonnet-4-6"
-    # Plan is now an interactive, human-only advisor (its own skill). The
-    # automated pipeline starts at SCAFFOLD; enable a one-shot Opus plan with --plan.
-    separate_plan: bool = False
+    # Plan is on by default: Opus evaluates the task and either plans (for
+    # architectural/design decisions) or delegates directly to scaffold.
+    # --no-plan skips it entirely.
+    plan: bool = True
 
     # --- where the codebase lives (for exemplars + conventions) ----------
     repo_root: str = "."
@@ -39,7 +41,7 @@ class Config:
     # agent edits this REAL file in place (and git-commits the tests+skeleton as
     # the red baseline). If empty, it runs in isolated-workdir mode.
     target_file: str = ""
-    use_git: bool = True   # commit the red baseline; protect/restore tests
+    use_git: bool = True  # commit the red baseline; protect/restore tests
 
     # --- escalation thresholds -------------------------------------------
     max_local_rounds: int = 6
@@ -59,7 +61,7 @@ class Config:
     # --- behaviour -------------------------------------------------------
     mock: bool = False
     verbose: bool = True
-    baseline: bool = False   # Claude does every round (measurement only)
+    baseline: bool = False  # Claude does every round (measurement only)
 
     # Generic, language-neutral ladder names. The adapter maps each to a tool.
     # Cheapest -> most expensive.

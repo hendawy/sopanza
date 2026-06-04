@@ -19,6 +19,7 @@ Plus two knowledge ports the core injects into the laborer's prompt:
     conventions(repo)        -> the house rules a small model can't infer
     find_exemplars(task,repo)-> real files that already do the thing, to imitate
 """
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -58,6 +59,7 @@ class LanguageAdapter(ABC):
         """Conventional test path next to an implementation file. Override per
         language. Default: `<dir>/<base>_test<ext>`."""
         import os
+
         d = os.path.dirname(module_path)
         base, ext = os.path.splitext(os.path.basename(module_path))
         return os.path.join(d, f"{base}_test{ext}")

@@ -4,6 +4,7 @@ This is where ecosystem knowledge concentrates - the tools, how to parse their
 output, how to find exemplars, where conventions live. The agnostic core imports
 nothing from here except through the LanguageAdapter interface.
 """
+
 from __future__ import annotations
 
 import ast
@@ -12,8 +13,15 @@ import os
 import subprocess
 
 from adapters.base import LanguageAdapter
-from core.types import (CheckCtx, Diagnostic, Exemplar, StepResult, safe_run,
-                        tail, tool_available)
+from core.types import (
+    CheckCtx,
+    Diagnostic,
+    Exemplar,
+    StepResult,
+    safe_run,
+    tail,
+    tool_available,
+)
 
 
 class PythonAdapter(LanguageAdapter):
@@ -22,8 +30,10 @@ class PythonAdapter(LanguageAdapter):
     code_fence = "python"
     module_filename = "solution.py"
     test_filename = "test_solution.py"
-    planner_instructions = ("Write a pytest test file that imports from `solution` "
-                            "(e.g. `from solution import foo`).")
+    planner_instructions = (
+        "Write a pytest test file that imports from `solution` "
+        "(e.g. `from solution import foo`)."
+    )
     supported_steps = ("syntax", "fix", "format", "type", "arch", "test")
 
     def test_path_for(self, module_path: str) -> str:
@@ -56,18 +66,28 @@ class PythonAdapter(LanguageAdapter):
     def _ruff_fix(self, path: str, code: str) -> StepResult:
         if not tool_available("ruff"):
             return StepResult("fix", ok=True, skipped=True)
-        subprocess.run(["ruff", "check", "--fix", "--quiet", path],
-                       capture_output=True, text=True)
+        subprocess.run(
+            ["ruff", "check", "--fix", "--quiet", path], capture_output=True, text=True
+        )
         fixed = open(path, encoding="utf-8").read()
-        proc = subprocess.run(["ruff", "check", "--output-format", "concise", path],
-                              capture_output=True, text=True)
+        proc = subprocess.run(
+            ["ruff", "check", "--output-format", "concise", path],
+            capture_output=True,
+            text=True,
+        )
         diags = _parse_ruff(proc.stdout)
-        return StepResult("fix", ok=not diags, diagnostics=diags,
-                          code_after=fixed if fixed != code else None)
+        return StepResult(
+            "fix",
+            ok=not diags,
+            diagnostics=diags,
+            code_after=fixed if fixed != code else None,
+        )
 
     def _format(self, path: str, code: str) -> StepResult:
         if tool_available("ruff"):
-            subprocess.run(["ruff", "format", "--quiet", path], capture_output=True, text=True)
+            subprocess.run(
+                ["ruff", "format", "--quiet", path], capture_output=True, text=True
+            )
         elif tool_available("black"):
             subprocess.run(["black", "--quiet", path], capture_output=True, text=True)
         else:
@@ -80,8 +100,9 @@ class PythonAdapter(LanguageAdapter):
         so hallucinated APIs and wrong signatures die here for free."""
         if not tool_available("pyright"):
             return StepResult("type", ok=True, skipped=True)
-        proc = subprocess.run(["pyright", "--outputjson", path],
-                              capture_output=True, text=True)
+        proc = subprocess.run(
+            ["pyright", "--outputjson", path], capture_output=True, text=True
+        )
         diags = _parse_pyright(proc.stdout)
         return StepResult("type", ok=not diags, diagnostics=diags)
 
@@ -90,19 +111,33 @@ class PythonAdapter(LanguageAdapter):
         contract from .importlinter / setup.cfg in the repo."""
         if not tool_available("lint-imports"):
             return StepResult("arch", ok=True, skipped=True)
-        proc = subprocess.run(["lint-imports"], capture_output=True, text=True, cwd=repo_root)
+        proc = subprocess.run(
+            ["lint-imports"], capture_output=True, text=True, cwd=repo_root
+        )
         ok = proc.returncode == 0
-        return StepResult("arch", ok=ok, raw_tail="" if ok else tail(proc.stdout + proc.stderr, 20))
+        return StepResult(
+            "arch", ok=ok, raw_tail="" if ok else tail(proc.stdout + proc.stderr, 20)
+        )
 
     def _test(self, test_path: str) -> StepResult:
         workdir = os.path.dirname(os.path.abspath(test_path)) or "."
         if tool_available("pytest"):
-            proc, err = safe_run(["pytest", "-q", "--no-header", os.path.basename(test_path)],
-                                 cwd=workdir, timeout=120)
+            proc, err = safe_run(
+                ["pytest", "-q", "--no-header", os.path.basename(test_path)],
+                cwd=workdir,
+                timeout=120,
+            )
             if err == "timeout":
-                return StepResult("test", ok=False, raw_tail="tests timed out (possible infinite loop)")
-            return StepResult("test", ok=proc.returncode == 0,
-                              raw_tail=tail(proc.stdout + proc.stderr))
+                return StepResult(
+                    "test",
+                    ok=False,
+                    raw_tail="tests timed out (possible infinite loop)",
+                )
+            return StepResult(
+                "test",
+                ok=proc.returncode == 0,
+                raw_tail=tail(proc.stdout + proc.stderr),
+            )
         return _stdlib_test_fallback(test_path)
 
     # -- knowledge ports --------------------------------------------------
@@ -130,23 +165,35 @@ class PythonAdapter(LanguageAdapter):
                 continue
             lines = src.splitlines()
             for node in tree.body:
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if not isinstance(
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
                     continue
                 doc = ast.get_docstring(node) or ""
                 score = len(wanted & _tokens(f"{node.name} {doc}"))
                 if score == 0:
                     continue
-                seg = "\n".join(lines[node.lineno - 1: getattr(node, "end_lineno", node.lineno)])
-                scored.append((score, Exemplar(node.name, os.path.relpath(path, repo_root),
-                                               seg[:1200])))
+                seg = "\n".join(
+                    lines[node.lineno - 1 : getattr(node, "end_lineno", node.lineno)]
+                )
+                scored.append(
+                    (
+                        score,
+                        Exemplar(
+                            node.name, os.path.relpath(path, repo_root), seg[:1200]
+                        ),
+                    )
+                )
         scored.sort(key=lambda t: t[0], reverse=True)
         return [e for _, e in scored[:k]]
 
 
 # -- module-level helpers (Python-specific, so they live here) -------------
 
+
 def _tokens(s: str) -> set[str]:
     import re
+
     return {w.lower() for w in re.findall(r"[A-Za-z_]{3,}", s)}
 
 
@@ -170,8 +217,11 @@ def _parse_ruff(out: str) -> list[Diagnostic]:
         except ValueError:
             continue
         rest = parts[3].strip().split(" ", 1)
-        diags.append(Diagnostic(line, col, rest[0] if rest else "",
-                                rest[1] if len(rest) > 1 else ""))
+        diags.append(
+            Diagnostic(
+                line, col, rest[0] if rest else "", rest[1] if len(rest) > 1 else ""
+            )
+        )
     return diags
 
 
@@ -185,8 +235,14 @@ def _parse_pyright(out: str) -> list[Diagnostic]:
         if d.get("severity") != "error":
             continue
         rng = d.get("range", {}).get("start", {})
-        diags.append(Diagnostic(rng.get("line", 0) + 1, rng.get("character", 0) + 1,
-                                d.get("rule", ""), d.get("message", "").splitlines()[0]))
+        diags.append(
+            Diagnostic(
+                rng.get("line", 0) + 1,
+                rng.get("character", 0) + 1,
+                d.get("rule", ""),
+                d.get("message", "").splitlines()[0],
+            )
+        )
     return diags
 
 
@@ -205,6 +261,7 @@ def _stdlib_test_fallback(test_path: str) -> StepResult:
     def _time_limit(seconds: int):
         def _raise(signum, frame):
             raise TimeoutError("test execution timed out")
+
         has_alarm = hasattr(signal, "SIGALRM")
         if has_alarm:
             signal.signal(signal.SIGALRM, _raise)
@@ -216,7 +273,7 @@ def _stdlib_test_fallback(test_path: str) -> StepResult:
                 signal.alarm(0)
 
     workdir = os.path.dirname(os.path.abspath(test_path)) or "."
-    sys.dont_write_bytecode = True   # don't litter the user's repo with __pycache__
+    sys.dont_write_bytecode = True  # don't litter the user's repo with __pycache__
     if workdir not in sys.path:
         sys.path.insert(0, workdir)
     # Drop ANY cached module whose file lives in the work dir (not just
@@ -238,8 +295,11 @@ def _stdlib_test_fallback(test_path: str) -> StepResult:
     except Exception:
         return StepResult("test", ok=False, raw_tail=traceback.format_exc())
 
-    tests = [getattr(mod, n) for n in dir(mod)
-             if n.startswith("test_") and callable(getattr(mod, n))]
+    tests = [
+        getattr(mod, n)
+        for n in dir(mod)
+        if n.startswith("test_") and callable(getattr(mod, n))
+    ]
     if not tests:
         return StepResult("test", ok=False, raw_tail="no test_* functions found")
     failures: list[str] = []

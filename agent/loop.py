@@ -12,6 +12,7 @@ Ladder (each rung cheaper held longer than the one above):
 
 Only PLAN, SCAFFOLD and RESCUE spend money.
 """
+
 from __future__ import annotations
 
 import os
@@ -29,6 +30,13 @@ def _spec_block(text: str) -> str:
     if "```spec" in text:
         return text.split("```spec", 1)[1].split("```", 1)[0].strip()
     return text.strip()
+
+
+def _delegate_block(text: str) -> str | None:
+    """Extract a ```delegate block. Returns None if not found (i.e. plan chose to plan)."""
+    if "```delegate" in text:
+        return text.split("```delegate", 1)[1].split("```", 1)[0].strip()
+    return None
 
 
 def _extract_tag(text: str, tag: str) -> str:
@@ -66,12 +74,14 @@ class Orchestrator:
     def __init__(self, cfg, adapter):
         self.cfg = cfg
         self.adapter = adapter
-        self.ledger = Ledger(features={
-            "opus_plan": cfg.separate_plan,
-            "exemplars": cfg.use_exemplars,
-            "conventions": cfg.use_conventions,
-            "local": not cfg.baseline,
-        })
+        self.ledger = Ledger(
+            features={
+                "opus_plan": cfg.plan,
+                "exemplars": cfg.use_exemplars,
+                "conventions": cfg.use_conventions,
+                "local": not cfg.baseline,
+            }
+        )
         self.local = MockLocalModel(cfg) if cfg.mock else LocalModel(cfg)
         self._claude = None
         self._ctx_blocks = ("", "")  # (conventions, exemplars), set in gather_context
@@ -88,18 +98,24 @@ class Orchestrator:
         if self.cfg.verbose:
             print(msg)
 
-    # -- step 1: PLAN (Opus) ----------------------------------------------
+    # -- step 1: PLAN (Opus) — gateway + architect -------------------------
     def plan(self, task: str) -> str:
-        a = self.adapter
-        if not self.cfg.separate_plan:
-            return ""  # plan is interactive/human-only; pipeline starts at scaffold
-        self.log(f"PLAN     -> Opus: contract/spec ({self.cfg.plan_model})")
+        if not self.cfg.plan:
+            return ""
+        self.log(f"PLAN     -> Opus: routing ({self.cfg.plan_model})")
         text, usage = self.claude.complete(
             sk.load_role_prompt("plan", self.cfg.repo_root),
-            sk.plan_user(task, a.module_filename),
-            model=self.cfg.plan_model)
+            sk.plan_user(task),
+            model=self.cfg.plan_model,
+        )
         self.ledger.record_claude("plan", usage, self.cfg.plan_model)
-        return _spec_block(text)
+        delegate = _delegate_block(text)
+        if delegate is not None:
+            self.log("PLAN     -> delegated to scaffold (straightforward task)")
+            return delegate
+        spec = _spec_block(text)
+        self.log("PLAN     -> planned. Spec handed to scaffold.")
+        return spec
 
     # -- free knowledge injection -----------------------------------------
     def gather_context(self, task: str) -> None:
@@ -111,14 +127,22 @@ class Orchestrator:
                 conv_block = f"\nHouse conventions (follow exactly):\n{conv}\n"
                 self.log("CTX      -> conventions injected (free)")
         if self.cfg.use_exemplars:
-            exs = self.adapter.find_exemplars(task, self.cfg.repo_root, self.cfg.exemplar_k)
+            exs = self.adapter.find_exemplars(
+                task, self.cfg.repo_root, self.cfg.exemplar_k
+            )
             if exs:
                 self.ledger.exemplars_used = len(exs)
-                body = "\n".join(f"// from {e.path} ({e.name})\n{e.source}" for e in exs)
-                exem_block = (f"\nImitate these in-repo exemplars:\n"
-                              f"```{self.adapter.code_fence}\n{body}\n```\n")
-                self.log(f"CTX      -> {len(exs)} exemplar(s) injected (free): "
-                         f"{', '.join(e.name for e in exs)}")
+                body = "\n".join(
+                    f"// from {e.path} ({e.name})\n{e.source}" for e in exs
+                )
+                exem_block = (
+                    f"\nImitate these in-repo exemplars:\n"
+                    f"```{self.adapter.code_fence}\n{body}\n```\n"
+                )
+                self.log(
+                    f"CTX      -> {len(exs)} exemplar(s) injected (free): "
+                    f"{', '.join(e.name for e in exs)}"
+                )
         self._ctx_blocks = (conv_block, exem_block)
 
     # -- step 2: SCAFFOLD (Sonnet) ----------------------------------------
@@ -143,11 +167,16 @@ class Orchestrator:
         return spec, test_src, skeleton, picked_path
 
     # -- deterministic ladder (via the adapter) ---------------------------
-    def check(self, code: str, module_path: str, test_path: str,
-              read_only: bool = False) -> tuple[bool, str, str]:
+    def check(
+        self, code: str, module_path: str, test_path: str, read_only: bool = False
+    ) -> tuple[bool, str, str]:
         open(module_path, "w", encoding="utf-8").write(code)
-        ctx = CheckCtx(code=code, module_path=module_path,
-                       test_path=test_path, repo_root=self.cfg.repo_root)
+        ctx = CheckCtx(
+            code=code,
+            module_path=module_path,
+            test_path=test_path,
+            repo_root=self.cfg.repo_root,
+        )
         results = []
         for step in self.cfg.deterministic_order:
             if step not in self.adapter.supported_steps:
@@ -167,8 +196,10 @@ class Orchestrator:
         passed = bool(ran_test) and all(r.ok for r in ran_test)
         feedback = compress(results, self.cfg)
         if not ran_test:
-            feedback = (feedback + "\nNOTE: no test runner ran - install a runner "
-                        "(e.g. vitest) in the project so the loop has a verdict.").strip()
+            feedback = (
+                feedback + "\nNOTE: no test runner ran - install a runner "
+                "(e.g. vitest) in the project so the loop has a verdict."
+            ).strip()
         return passed, feedback, code
 
     # -- run --------------------------------------------------------------
@@ -206,28 +237,56 @@ class Orchestrator:
         committed = False
         if in_place and self.cfg.use_git and git.is_repo(self.cfg.repo_root):
             ok, detail = git.commit_paths(
-                self.cfg.repo_root, [test_path, module_path],
-                f"test: scaffold for {task[:60]} [sopanza]")
+                self.cfg.repo_root,
+                [test_path, module_path],
+                f"test: scaffold for {task[:60]} [sopanza]",
+            )
             committed = ok
-            self.log(f"GIT      -> red baseline commit: {'ok (tests+skeleton)' if ok else detail}")
+            self.log(
+                f"GIT      -> red baseline commit: {'ok (tests+skeleton)' if ok else detail}"
+            )
         test_hash = git.file_hash(test_path)
 
-        ok = self._grind(spec, skeleton, conv, exem, module_path, test_path,
-                         test_hash=test_hash, test_src=test_src, committed=committed)
+        ok = self._grind(
+            spec,
+            skeleton,
+            conv,
+            exem,
+            module_path,
+            test_path,
+            test_hash=test_hash,
+            test_src=test_src,
+            committed=committed,
+        )
 
-        display_path = self.cfg.target_file or picked_path or os.path.relpath(module_path)
+        display_path = (
+            self.cfg.target_file or picked_path or os.path.relpath(module_path)
+        )
         if in_place:
-            self.log(f"DONE     -> {'PASS (green)' if ok else 'FAIL (still red)'}. "
-                     f"Implementation left UNCOMMITTED in {display_path}.")
+            self.log(
+                f"DONE     -> {'PASS (green)' if ok else 'FAIL (still red)'}. "
+                f"Implementation left UNCOMMITTED in {display_path}."
+            )
             if committed:
-                self.log(f"         -> review `git diff` | keep: git add+commit | "
-                         f"revert: git checkout -- {display_path}")
+                self.log(
+                    f"         -> review `git diff` | keep: git add+commit | "
+                    f"revert: git checkout -- {display_path}"
+                )
         return ok
 
-    def _grind(self, spec: str, skeleton: str, conv: str, exem: str,
-               module_path: str, test_path: str, *,
-               test_hash: str = "", test_src: str = "",
-               committed: bool = False) -> bool:
+    def _grind(
+        self,
+        spec: str,
+        skeleton: str,
+        conv: str,
+        exem: str,
+        module_path: str,
+        test_path: str,
+        *,
+        test_hash: str = "",
+        test_src: str = "",
+        committed: bool = False,
+    ) -> bool:
         a = self.adapter
         mod_label = os.path.basename(module_path)
         laborer_system = sk.load_role_prompt("laborer", self.cfg.repo_root)
@@ -241,23 +300,33 @@ class Orchestrator:
             for _ in range(budget):
                 self.ledger.local_rounds += 1
                 who = "CLAUDE(base)" if self.cfg.baseline else "LOCAL"
-                self.log(f"{who:8.8s} -> round {self.ledger.local_rounds}"
-                         f"{'' if self.cfg.baseline else ' (free)'}")
-                reply = self._labor(laborer_system, sk.laborer_user(
-                    spec, mod_label, a.code_fence, code, feedback, conv, exem))
+                self.log(
+                    f"{who:8.8s} -> round {self.ledger.local_rounds}"
+                    f"{'' if self.cfg.baseline else ' (free)'}"
+                )
+                reply = self._labor(
+                    laborer_system,
+                    sk.laborer_user(
+                        spec, mod_label, a.code_fence, code, feedback, conv, exem
+                    ),
+                )
                 code = extract_code(reply)[: self.cfg.max_code_chars]
                 passed, feedback, code = self.check(code, module_path, test_path)
                 # Tests are sacred: fail the round if generated code mutated tests.
                 if test_hash and git.file_hash(test_path) != test_hash:
                     if committed and git.restore_path(self.cfg.repo_root, test_path):
-                        self.log("WARN     -> tests mutated; restored from git baseline")
+                        self.log(
+                            "WARN     -> tests mutated; restored from git baseline"
+                        )
                     elif test_src:
                         open(test_path, "w", encoding="utf-8").write(test_src)
                         self.log("WARN     -> tests mutated; rewrote original")
                     passed = False
-                    feedback = ("CRITICAL: your code mutated the test file. "
-                                "Tests are frozen. Fix your implementation to "
-                                "pass the ORIGINAL tests without side effects.")
+                    feedback = (
+                        "CRITICAL: your code mutated the test file. "
+                        "Tests are frozen. Fix your implementation to "
+                        "pass the ORIGINAL tests without side effects."
+                    )
                 if passed:
                     open(module_path, "w", encoding="utf-8").write(code)
                     self.log(f"PASS     -> tests green. Wrote {module_path}")
@@ -268,11 +337,16 @@ class Orchestrator:
                 self.log("STOP     -> budget exhausted. Giving up.")
                 return False
             rescues += 1
-            self.log(f"RESCUE   -> Sonnet hint ({self.cfg.rescue_model}, paid #{rescues})")
+            self.log(
+                f"RESCUE   -> Sonnet hint ({self.cfg.rescue_model}, paid #{rescues})"
+            )
             hint, usage = self.claude.complete(
                 sk.load_role_prompt("rescue", self.cfg.repo_root),
-                sk.rescue_user(spec, self.ledger.local_rounds, code, feedback, a.code_fence),
-                model=self.cfg.rescue_model)
+                sk.rescue_user(
+                    spec, self.ledger.local_rounds, code, feedback, a.code_fence
+                ),
+                model=self.cfg.rescue_model,
+            )
             self.ledger.record_claude("rescue", usage, self.cfg.rescue_model)
             self.log(f"         hint: {hint.strip()}")
             feedback = f"Senior engineer hint: {hint.strip()}\n\nPrevious feedback:\n{feedback}"
@@ -281,7 +355,9 @@ class Orchestrator:
     # -- who writes the code? --------------------------------------------
     def _labor(self, system: str, user: str) -> str:
         if self.cfg.baseline:
-            text, usage = self.claude.complete(system, user, model=self.cfg.scaffold_model)
+            text, usage = self.claude.complete(
+                system, user, model=self.cfg.scaffold_model
+            )
             self.ledger.record_claude("laborer", usage, self.cfg.scaffold_model)
             return text
         return self.local.generate(system, user)

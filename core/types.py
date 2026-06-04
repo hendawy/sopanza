@@ -1,6 +1,7 @@
 """Agnostic core types. These know nothing about Python, ruff, or pytest -
 they're the neutral currency every LanguageAdapter speaks back to the core.
 """
+
 from __future__ import annotations
 
 import shutil
@@ -23,18 +24,20 @@ class Diagnostic:
 @dataclass
 class StepResult:
     """The outcome of one rung on the deterministic ladder."""
+
     name: str
-    ok: bool                       # True == nothing more to fix at this step
+    ok: bool  # True == nothing more to fix at this step
     diagnostics: list[Diagnostic] = field(default_factory=list)
     code_after: str | None = None  # set if the step rewrote the code (a free fix)
-    raw_tail: str = ""             # truncated raw output (e.g. a pytest traceback)
-    skipped: bool = False          # tool not installed / step unsupported
+    raw_tail: str = ""  # truncated raw output (e.g. a pytest traceback)
+    skipped: bool = False  # tool not installed / step unsupported
 
 
 @dataclass
 class Exemplar:
     """A real in-repo snippet the local model should imitate. The cheapest way
     to give a small model your conventions is an example it can copy."""
+
     name: str
     path: str
     source: str
@@ -43,6 +46,7 @@ class Exemplar:
 @dataclass
 class CheckCtx:
     """Everything an adapter step might need, passed by the agnostic core."""
+
     code: str
     module_path: str
     test_path: str
@@ -58,8 +62,11 @@ def safe_run(cmd, cwd=None, timeout=120):
     None | 'timeout' | 'missing'. Generated code can hang or loop forever, so
     nothing the agent runs is allowed to block indefinitely."""
     import subprocess
+
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=timeout)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, cwd=cwd, timeout=timeout
+        )
         return proc, None
     except subprocess.TimeoutExpired:
         return None, "timeout"
@@ -83,8 +90,10 @@ def compress(results: list[StepResult], cfg) -> str:
             lines.append(f"{r.name}: {len(r.diagnostics)} issue(s)")
             lines += [f"  {d.short()}" for d in shown]
             if len(r.diagnostics) > cfg.max_diagnostics:
-                lines.append(f"  ... (+{len(r.diagnostics) - cfg.max_diagnostics} more)")
+                lines.append(
+                    f"  ... (+{len(r.diagnostics) - cfg.max_diagnostics} more)"
+                )
         if r.raw_tail:
-            t = "\n".join(r.raw_tail.splitlines()[-cfg.max_traceback_lines:])
+            t = "\n".join(r.raw_tail.splitlines()[-cfg.max_traceback_lines :])
             lines.append(f"{r.name} output (tail):\n{t}")
     return "\n".join(lines).strip()

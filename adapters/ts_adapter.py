@@ -10,6 +10,7 @@ cleanly SKIPS instead of trying to download anything. There is no stdlib test
 fallback for TS (it needs a real runtime): no runner installed => `test` skips,
 and the loop tells you so.
 """
+
 from __future__ import annotations
 
 import json
@@ -72,24 +73,42 @@ class TsAdapter(LanguageAdapter):
         if err:
             return StepResult("fix", ok=True, skipped=True)
         fixed = open(ctx.module_path, encoding="utf-8").read()
-        proc2, err2 = self._run_tool("eslint", ["--format", "json", ctx.module_path], ctx)
+        proc2, err2 = self._run_tool(
+            "eslint", ["--format", "json", ctx.module_path], ctx
+        )
         diags = _parse_eslint(proc2.stdout) if proc2 and not err2 else []
-        return StepResult("fix", ok=not diags, diagnostics=diags,
-                          code_after=fixed if fixed != ctx.code else None)
+        return StepResult(
+            "fix",
+            ok=not diags,
+            diagnostics=diags,
+            code_after=fixed if fixed != ctx.code else None,
+        )
 
     def _prettier(self, ctx: CheckCtx) -> StepResult:
         _, err = self._run_tool("prettier", ["--write", ctx.module_path], ctx)
         if err:
             return StepResult("format", ok=True, skipped=True)
         out = open(ctx.module_path, encoding="utf-8").read()
-        return StepResult("format", ok=True, code_after=out if out != ctx.code else None)
+        return StepResult(
+            "format", ok=True, code_after=out if out != ctx.code else None
+        )
 
     def _tsc(self, ctx: CheckCtx) -> StepResult:
         """The big lever: type-check against the project's real installed deps,
         so hallucinated imports and wrong signatures die here for free."""
         proc, err = self._run_tool(
-            "tsc", ["--noEmit", "--skipLibCheck", "--moduleResolution", "bundler",
-                    "--target", "es2022", ctx.module_path], ctx)
+            "tsc",
+            [
+                "--noEmit",
+                "--skipLibCheck",
+                "--moduleResolution",
+                "bundler",
+                "--target",
+                "es2022",
+                ctx.module_path,
+            ],
+            ctx,
+        )
         if err == "timeout":
             return StepResult("type", ok=False, raw_tail="tsc timed out")
         if err:
@@ -99,20 +118,28 @@ class TsAdapter(LanguageAdapter):
 
     def _depcruise(self, ctx: CheckCtx) -> StepResult:
         proc, err = self._run_tool(
-            "depcruise", ["--validate", ".dependency-cruiser.js", ctx.module_path], ctx)
+            "depcruise", ["--validate", ".dependency-cruiser.js", ctx.module_path], ctx
+        )
         if err:
             return StepResult("arch", ok=True, skipped=True)
         ok = proc.returncode == 0
-        return StepResult("arch", ok=ok, raw_tail="" if ok else tail(proc.stdout + proc.stderr, 20))
+        return StepResult(
+            "arch", ok=ok, raw_tail="" if ok else tail(proc.stdout + proc.stderr, 20)
+        )
 
     def _vitest(self, ctx: CheckCtx) -> StepResult:
         proc, err = self._run_tool(
-            "vitest", ["run", ctx.test_path, "--no-color"], ctx, timeout=180)
+            "vitest", ["run", ctx.test_path, "--no-color"], ctx, timeout=180
+        )
         if err == "timeout":
-            return StepResult("test", ok=False, raw_tail="tests timed out (possible infinite loop)")
+            return StepResult(
+                "test", ok=False, raw_tail="tests timed out (possible infinite loop)"
+            )
         if err == "missing":
             return StepResult("test", ok=True, skipped=True)
-        return StepResult("test", ok=proc.returncode == 0, raw_tail=tail(proc.stdout + proc.stderr))
+        return StepResult(
+            "test", ok=proc.returncode == 0, raw_tail=tail(proc.stdout + proc.stderr)
+        )
 
     # -- knowledge ports --------------------------------------------------
     def conventions(self, repo_root: str) -> str:
@@ -143,8 +170,13 @@ class TsAdapter(LanguageAdapter):
                 score = len(wanted & _tokens(name))
                 if score == 0:
                     continue
-                seg = "\n".join(lines[start: start + 40])
-                scored.append((score, Exemplar(name, os.path.relpath(path, repo_root), seg[:1200])))
+                seg = "\n".join(lines[start : start + 40])
+                scored.append(
+                    (
+                        score,
+                        Exemplar(name, os.path.relpath(path, repo_root), seg[:1200]),
+                    )
+                )
         scored.sort(key=lambda t: t[0], reverse=True)
         seen, out = set(), []
         for _, e in scored:
@@ -159,17 +191,30 @@ class TsAdapter(LanguageAdapter):
 
 # -- helpers ----------------------------------------------------------------
 
+
 def _tokens(s: str) -> set[str]:
     parts = re.findall(r"[A-Za-z][a-z]+|[A-Z]+(?![a-z])|\d+", re.sub(r"[_\-]", " ", s))
     return {p.lower() for p in parts if len(p) >= 3}
 
 
 def _ts_files(root: str):
-    ignore = {".git", "node_modules", ".next", "dist", "build", "coverage", ".sopanza/work"}
+    ignore = {
+        ".git",
+        "node_modules",
+        ".next",
+        "dist",
+        "build",
+        "coverage",
+        ".sopanza/work",
+    }
     for dirpath, dirnames, files in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in ignore]
         for f in files:
-            if re.search(r"\.(ts|tsx|js|jsx|mjs)$", f) and ".test." not in f and ".spec." not in f:
+            if (
+                re.search(r"\.(ts|tsx|js|jsx|mjs)$", f)
+                and ".test." not in f
+                and ".spec." not in f
+            ):
                 yield os.path.join(dirpath, f)
 
 
@@ -182,8 +227,14 @@ def _parse_eslint(out: str) -> list[Diagnostic]:
     for file in data:
         for m in file.get("messages", []):
             if m.get("severity", 0) >= 2:
-                diags.append(Diagnostic(m.get("line", 0), m.get("column", 0),
-                                        m.get("ruleId") or "", m.get("message", "")))
+                diags.append(
+                    Diagnostic(
+                        m.get("line", 0),
+                        m.get("column", 0),
+                        m.get("ruleId") or "",
+                        m.get("message", ""),
+                    )
+                )
     return diags
 
 
@@ -192,5 +243,7 @@ def _parse_tsc(out: str) -> list[Diagnostic]:
     for ln in out.splitlines():
         m = re.match(r".*?\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.*)", ln)
         if m:
-            diags.append(Diagnostic(int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)))
+            diags.append(
+                Diagnostic(int(m.group(1)), int(m.group(2)), m.group(3), m.group(4))
+            )
     return diags

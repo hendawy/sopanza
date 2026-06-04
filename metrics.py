@@ -12,6 +12,7 @@ Two complementary views:
   - across runs: flip a feature flag off (e.g. --no-exemplars), rerun, and diff
     `claude_tokens` / `local_rounds`. That delta is that component's contribution.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class ClaudeCall:
-    role: str          # "plan" | "scaffold" | "rescue" | "laborer"(baseline)
+    role: str  # "plan" | "scaffold" | "rescue" | "laborer"(baseline)
     input_tokens: int
     output_tokens: int
     cost_usd: float = 0.0
@@ -30,16 +31,22 @@ class ClaudeCall:
 class Ledger:
     calls: list[ClaudeCall] = field(default_factory=list)
     local_rounds: int = 0
-    deterministic_fixes: int = 0              # free repairs that changed the code
+    deterministic_fixes: int = 0  # free repairs that changed the code
     caught: dict[str, int] = field(default_factory=dict)  # step -> issues surfaced
     exemplars_used: int = 0
     conventions_used: bool = False
     features: dict[str, bool] = field(default_factory=dict)  # what was enabled
 
     def record_claude(self, role: str, usage: dict, model: str = "") -> None:
-        self.calls.append(ClaudeCall(role, usage.get("input_tokens", 0),
-                                     usage.get("output_tokens", 0),
-                                     usage.get("cost_usd", 0.0), _short_model(model)))
+        self.calls.append(
+            ClaudeCall(
+                role,
+                usage.get("input_tokens", 0),
+                usage.get("output_tokens", 0),
+                usage.get("cost_usd", 0.0),
+                _short_model(model),
+            )
+        )
 
     def record_catch(self, step: str, n: int) -> None:
         if n:
@@ -54,11 +61,17 @@ class Ledger:
         return sum(c.cost_usd for c in self.calls)
 
     def summary(self) -> str:
-        feats = " ".join(f"{k}={'on' if v else 'OFF'}" for k, v in self.features.items())
+        feats = " ".join(
+            f"{k}={'on' if v else 'OFF'}" for k, v in self.features.items()
+        )
         caught = ", ".join(f"{s}:{n}" for s, n in self.caught.items()) or "none"
         call_lines = []
         for c in self.calls:
-            unit = f"${c.cost_usd:.4f}" if c.cost_usd else f"{c.input_tokens + c.output_tokens} tok"
+            unit = (
+                f"${c.cost_usd:.4f}"
+                if c.cost_usd
+                else f"{c.input_tokens + c.output_tokens} tok"
+            )
             call_lines.append(f"    - {c.role:<10} {c.model:<8}: {unit:>10}")
         if self.claude_cost > 0:
             bill = f"  Claude cost (total)   : ${self.claude_cost:.4f}   <- the bill"
